@@ -14,7 +14,7 @@ const PRODUCTS = [
     size: "500 ml",
     price: 990,
     tagline: "Versatile - great for trial and travel!",
-    image: "assets/images/bottle-500.jpg",
+    image: "assets/images/bottle-500.png?v=2",
   },
   {
     id: "750",
@@ -22,7 +22,7 @@ const PRODUCTS = [
     size: "750 ml",
     price: 1490,
     tagline: "Our signature bottle - perfect for family use!",
-    image: "assets/images/bottle-750.jpg",
+    image: "assets/images/bottle-750.png?v=2",
     featured: true,
   },
   {
@@ -31,7 +31,7 @@ const PRODUCTS = [
     size: "1000 ml",
     price: 1890, // placeholder price - update when final
     tagline: "Best value for big kitchens and regular use.",
-    image: "assets/images/bottle-1000.jpg",
+    image: "assets/images/bottle-1000.png?v=2",
   },
 ];
 
@@ -61,9 +61,9 @@ function renderProducts() {
     qtyState[p.id] = 1;
     return `
     <article class="product-card reveal${p.featured ? " featured" : ""}" data-id="${p.id}">
+      ${p.featured ? `<span class="product-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3 7l3.5 3L12 4l5.5 6L21 7l-1 10H4L3 7zm2 12h14v2H5v-2z"/></svg> Best seller</span>` : ""}
       <div class="product-media">
         <span class="product-chip">${p.size}</span>
-        ${p.featured ? '<span class="product-badge">Best seller</span>' : ""}
         <img src="${p.image}" alt="Tropea White Coconut Oil ${p.size} bottle" loading="lazy">
       </div>
       <div class="product-body">
@@ -76,7 +76,10 @@ function renderProducts() {
             <span data-qty>1</span>
             <button type="button" data-act="inc" aria-label="Increase quantity">+</button>
           </div>
-          <button type="button" class="btn btn-dark" data-act="add">Add to cart</button>
+          <button type="button" class="btn btn-cart" data-act="add">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6h15l-1.6 9H7.6L6 6zm0 0L5.3 3H2"/><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></svg>
+            Add to cart
+          </button>
         </div>
       </div>
     </article>`;
