@@ -171,15 +171,20 @@ $("#cartItems").addEventListener("click", (e) => {
 /* ---------- Drawer open / close ---------- */
 const drawer = $("#cartDrawer");
 const overlay = $("#overlay");
+function lockScroll() {
+  const locked = drawer.classList.contains("open") || mainNav.classList.contains("open");
+  document.body.classList.toggle("scroll-lock", locked);
+}
 function openCart() {
+  setMenu(false);
   drawer.classList.add("open"); overlay.classList.add("show");
   drawer.setAttribute("aria-hidden", "false");
-  document.body.style.overflow = "hidden";
+  lockScroll();
 }
 function closeCart() {
   drawer.classList.remove("open"); overlay.classList.remove("show");
   drawer.setAttribute("aria-hidden", "true");
-  document.body.style.overflow = "";
+  lockScroll();
 }
 $("#openCart").addEventListener("click", openCart);
 $("#closeCart").addEventListener("click", closeCart);
@@ -235,6 +240,7 @@ function setMenu(open) {
   mainNav.classList.toggle("open", open);
   menuToggle.classList.toggle("open", open);
   menuToggle.setAttribute("aria-expanded", String(open));
+  lockScroll();
 }
 menuToggle.addEventListener("click", () => setMenu(!mainNav.classList.contains("open")));
 $$("a", mainNav).forEach((a) => a.addEventListener("click", () => setMenu(false)));
