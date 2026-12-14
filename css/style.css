@@ -611,7 +611,15 @@ main { background: var(--cream); }
   .brand img { height: 36px; }
   .cart-btn, .menu-toggle { width: 42px; height: 42px; border: 0; background: transparent; }
   .hero { padding: 1.35rem 0 7.5rem; background: #fbf6ee; }
-  .hero-video, .hero-shade, .hero-visual { display: none; }
+  .hero-visual { display: none; }
+  .hero-video {
+    display: block; width: 100%; height: 100%;
+    object-fit: cover; object-position: center 35%;
+  }
+  .hero-shade {
+    display: block; width: 100%;
+    background: linear-gradient(180deg, rgba(251, 246, 238, .86) 0%, rgba(251, 246, 238, .74) 46%, rgba(251, 246, 238, .62) 100%);
+  }
   .hero-deco { display: block; position: absolute; z-index: 1; pointer-events: none; }
   .hero-palm { left: -54px; bottom: -28px; width: 168px; height: auto; opacity: .6; }
   .hero-nut { right: -34px; bottom: 6px; width: 200px; height: auto; opacity: .95; }
