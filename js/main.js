@@ -289,8 +289,15 @@ function chapterOpacity(progress, from, to) {
   return 1;
 }
 
-const FILM_FRAME_COUNT = 412;
-const filmFrameSrc = (index) => `assets/videos/film-frames/frame_${String(index + 1).padStart(4, "0")}.webp`;
+const FILM_FRAME_COUNT = 361;
+const filmUsesPortrait = () => window.innerHeight >= window.innerWidth;
+const filmFrameSrc = (index) => {
+  const dir = filmUsesPortrait() ? "film-frames-mobile" : "film-frames";
+  return `assets/videos/${dir}/frame_${String(index + 1).padStart(4, "0")}.webp`;
+};
+const filmPosterSrc = () => filmUsesPortrait() ? "assets/videos/film-poster-mobile.jpg" : "assets/videos/film-poster.jpg";
+const filmEndSrc = () => filmUsesPortrait() ? "assets/videos/film-end-mobile.jpg" : "assets/videos/film-end.jpg";
+const filmVideoSrc = () => filmUsesPortrait() ? "assets/videos/film-mobile.mp4" : "assets/videos/film.mp4";
 
 function initFilm() {
   const track = $("#filmTrack");
@@ -301,6 +308,24 @@ function initFilm() {
   const bar = $("#filmBar");
   const hint = $("#filmHint");
   if (!track || !video) return;
+
+  const still = $(".film-still");
+  const source = video.querySelector("source");
+  let portraitMode = filmUsesPortrait();
+  const applyFilmMedia = () => {
+    const nextVideo = filmVideoSrc();
+    if (source && source.getAttribute("src") !== nextVideo) {
+      source.setAttribute("src", nextVideo);
+      video.load();
+    }
+    video.poster = filmPosterSrc();
+    if (still) {
+      still.src = filmEndSrc();
+      still.width = portraitMode ? 704 : 1280;
+      still.height = portraitMode ? 1280 : 704;
+    }
+  };
+  applyFilmMedia();
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduce) {
@@ -314,6 +339,10 @@ function initFilm() {
 
   const frames = new Array(FILM_FRAME_COUNT);
   const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+  }
   let duration = 0;
   let targetTime = 0;
   let currentFrame = 0;
@@ -358,7 +387,7 @@ function initFilm() {
     const scale = Math.max(w / iw, h / ih);
     const dw = iw * scale;
     const dh = ih * scale;
-    const posY = window.innerWidth <= 600 ? 0.42 : 0.62;
+    const posY = 0.5;
     const dx = (w - dw) * 0.5;
     const dy = (h - dh) * posY;
     ctx.drawImage(img, dx, dy, dw, dh);
@@ -370,11 +399,12 @@ function initFilm() {
     return true;
   };
 
-  const loadFrame = (index) => new Promise((resolve) => {
+  let loadGen = 0;
+  const loadFrame = (index, gen) => new Promise((resolve) => {
     if (frames[index]) { resolve(frames[index]); return; }
     const img = new Image();
     img.decoding = "async";
-    img.onload = () => resolve(img);
+    img.onload = () => resolve(gen === loadGen ? img : null);
     img.onerror = () => resolve(null);
     img.src = filmFrameSrc(index);
     frames[index] = img;
@@ -382,7 +412,9 @@ function initFilm() {
 
   const preloadFrames = async () => {
     if (!useFrames) return;
-    const first = await loadFrame(0);
+    const gen = ++loadGen;
+    const first = await loadFrame(0, gen);
+    if (gen !== loadGen) return;
     if (!first) {
       useFrames = false;
       return;
@@ -393,7 +425,7 @@ function initFilm() {
     const workers = Array.from({ length: 8 }, async () => {
       while (queue.length) {
         const next = queue.shift();
-        await loadFrame(next);
+        await loadFrame(next, gen);
       }
     });
     await Promise.all(workers);
@@ -446,7 +478,18 @@ function initFilm() {
   video.addEventListener("loadedmetadata", onMeta);
   video.addEventListener("seeked", applySeek);
   if (video.readyState >= 1) onMeta();
-  window.addEventListener("resize", () => { drawnFrame = -1; });
+  window.addEventListener("resize", () => {
+    drawnFrame = -1;
+    const nextPortrait = filmUsesPortrait();
+    if (nextPortrait === portraitMode) return;
+    portraitMode = nextPortrait;
+    applyFilmMedia();
+    frames.fill(null);
+    framesReady = false;
+    stage.classList.remove("frames-ready");
+    useFrames = Boolean(canvas && ctx);
+    preloadFrames();
+  });
   preloadFrames();
   requestAnimationFrame(tick);
 }
