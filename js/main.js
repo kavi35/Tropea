@@ -279,9 +279,179 @@ const siteHeader = $("#siteHeader");
 const onScroll = () => siteHeader.classList.toggle("scrolled", window.scrollY > 8);
 window.addEventListener("scroll", onScroll, { passive: true });
 
+/* ---------- Cinematic scroll film ---------- */
+function chapterOpacity(progress, from, to) {
+  if (progress < from || progress > to) return 0;
+  const span = Math.max(to - from, 0.001);
+  const fade = Math.min(0.08, span * 0.28);
+  if (from > 0 && progress < from + fade) return (progress - from) / fade;
+  if (to < 1 && progress > to - fade) return (to - progress) / fade;
+  return 1;
+}
+
+const FILM_FRAME_COUNT = 412;
+const filmFrameSrc = (index) => `assets/videos/film-frames/frame_${String(index + 1).padStart(4, "0")}.webp`;
+
+function initFilm() {
+  const track = $("#filmTrack");
+  const video = $("#filmVideo");
+  const canvas = $("#filmCanvas");
+  const stage = $(".film-stage");
+  const chapters = $$(".film-chapter");
+  const bar = $("#filmBar");
+  const hint = $("#filmHint");
+  if (!track || !video) return;
+
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) {
+    chapters.forEach((ch) => ch.classList.toggle("is-on", ch.classList.contains("film-end")));
+    return;
+  }
+
+  video.pause();
+  video.muted = true;
+  video.playsInline = true;
+
+  const frames = new Array(FILM_FRAME_COUNT);
+  const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
+  let duration = 0;
+  let targetTime = 0;
+  let currentFrame = 0;
+  let targetFrame = 0;
+  let drawnFrame = -1;
+  let framesReady = false;
+  let useFrames = Boolean(canvas && ctx);
+
+  const filmProgress = () => {
+    const total = Math.max(track.offsetHeight - window.innerHeight, 1);
+    const y = Math.min(Math.max(-track.getBoundingClientRect().top, 0), total);
+    return y / total;
+  };
+
+  const nearestFrame = (index) => {
+    const i = Math.max(0, Math.min(FILM_FRAME_COUNT - 1, index));
+    if (frames[i] && frames[i].complete && frames[i].naturalWidth) return frames[i];
+    for (let d = 1; d < FILM_FRAME_COUNT; d += 1) {
+      const left = frames[i - d];
+      const right = frames[i + d];
+      if (left && left.complete && left.naturalWidth) return left;
+      if (right && right.complete && right.naturalWidth) return right;
+    }
+    return null;
+  };
+
+  const drawFrame = (index) => {
+    if (!useFrames || !ctx) return false;
+    const img = nearestFrame(index);
+    if (!img) return false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssW = canvas.clientWidth || window.innerWidth;
+    const cssH = canvas.clientHeight || window.innerHeight;
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const posY = window.innerWidth <= 600 ? 0.42 : 0.62;
+    const dx = (w - dw) * 0.5;
+    const dy = (h - dh) * posY;
+    ctx.drawImage(img, dx, dy, dw, dh);
+    drawnFrame = index;
+    if (!framesReady) {
+      framesReady = true;
+      stage.classList.add("frames-ready");
+    }
+    return true;
+  };
+
+  const loadFrame = (index) => new Promise((resolve) => {
+    if (frames[index]) { resolve(frames[index]); return; }
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = filmFrameSrc(index);
+    frames[index] = img;
+  });
+
+  const preloadFrames = async () => {
+    if (!useFrames) return;
+    const first = await loadFrame(0);
+    if (!first) {
+      useFrames = false;
+      return;
+    }
+    drawFrame(0);
+    const queue = [];
+    for (let i = 1; i < FILM_FRAME_COUNT; i += 1) queue.push(i);
+    const workers = Array.from({ length: 8 }, async () => {
+      while (queue.length) {
+        const next = queue.shift();
+        await loadFrame(next);
+      }
+    });
+    await Promise.all(workers);
+  };
+
+  const applySeek = () => {
+    if (useFrames || !duration || video.seeking) return;
+    if (Math.abs(video.currentTime - targetTime) > 0.03) {
+      try { video.currentTime = targetTime; } catch (e) { /* ignore */ }
+    }
+  };
+
+  const paintChapters = (p) => {
+    chapters.forEach((ch) => {
+      const opacity = chapterOpacity(p, Number(ch.dataset.from), Number(ch.dataset.to));
+      ch.style.opacity = String(opacity);
+      ch.style.transform = `translateY(${(1 - opacity) * 16}px)`;
+      ch.classList.toggle("is-on", opacity > 0.55);
+      ch.style.pointerEvents = opacity > 0.55 ? "auto" : "none";
+    });
+    if (bar) bar.style.transform = `scaleX(${p})`;
+    if (hint) hint.style.opacity = p < 0.06 ? "1" : "0";
+  };
+
+  const tick = () => {
+    const p = filmProgress();
+    paintChapters(p);
+    if (useFrames) {
+      targetFrame = p * (FILM_FRAME_COUNT - 1);
+      currentFrame += (targetFrame - currentFrame) * 0.28;
+      if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
+      const show = Math.round(currentFrame);
+      if (show !== drawnFrame || canvas.width !== Math.round((canvas.clientWidth || 1) * Math.min(window.devicePixelRatio || 1, 2))) {
+        drawFrame(show);
+      }
+    } else if (duration) {
+      targetTime = Math.min(Math.max(duration * p, 0), Math.max(duration - 0.04, 0));
+      applySeek();
+    }
+    requestAnimationFrame(tick);
+  };
+
+  const onMeta = () => {
+    duration = video.duration || 0;
+  };
+
+  video.addEventListener("loadedmetadata", onMeta);
+  video.addEventListener("seeked", applySeek);
+  if (video.readyState >= 1) onMeta();
+  window.addEventListener("resize", () => { drawnFrame = -1; });
+  preloadFrames();
+  requestAnimationFrame(tick);
+}
+
 /* ---------- Init ---------- */
 $("#year").textContent = new Date().getFullYear();
 onScroll();
 renderProducts();
 renderCart();
 initReveal();
+initFilm();
