@@ -416,6 +416,9 @@ function initFilm() {
     });
     if (bar) bar.style.transform = `scaleX(${p})`;
     if (hint) hint.style.opacity = p < 0.06 ? "1" : "0";
+    const stageBox = stage.getBoundingClientRect();
+    const filmPlaying = stageBox.bottom > window.innerHeight * 0.55 && p < 0.995;
+    document.body.classList.toggle("film-playing", filmPlaying);
   };
 
   const tick = () => {
