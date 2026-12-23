@@ -311,11 +311,16 @@ function initFilm() {
 
   const still = $(".film-still");
   const source = video.querySelector("source");
+  const coarse = window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 900;
   let portraitMode = filmUsesPortrait();
-  const applyFilmMedia = () => {
+  let viewW = window.innerWidth;
+  let viewH = window.innerHeight;
+  const applyFilmMedia = (loadVideo) => {
     const nextVideo = filmVideoSrc();
     if (source && source.getAttribute("src") !== nextVideo) {
       source.setAttribute("src", nextVideo);
+      if (loadVideo) video.load();
+    } else if (loadVideo) {
       video.load();
     }
     video.poster = filmPosterSrc();
@@ -325,7 +330,7 @@ function initFilm() {
       still.height = portraitMode ? 1280 : 704;
     }
   };
-  applyFilmMedia();
+  applyFilmMedia(false);
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduce) {
@@ -336,12 +341,16 @@ function initFilm() {
   video.pause();
   video.muted = true;
   video.playsInline = true;
+  video.preload = "none";
 
   const frames = new Array(FILM_FRAME_COUNT);
-  const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
+  const pending = new Set();
+  const failed = new Set();
+  const ctx = canvas ? canvas.getContext("2d", { alpha: false, desynchronized: true }) : null;
+  const filmDpr = () => Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
   if (ctx) {
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
+    ctx.imageSmoothingQuality = coarse ? "medium" : "high";
   }
   let duration = 0;
   let targetTime = 0;
@@ -350,21 +359,24 @@ function initFilm() {
   let drawnFrame = -1;
   let framesReady = false;
   let useFrames = Boolean(canvas && ctx);
+  let lastPaint = "";
+  let canvasCssW = 0;
+  let canvasCssH = 0;
 
   const filmProgress = () => {
-    const total = Math.max(track.offsetHeight - window.innerHeight, 1);
+    const total = Math.max(track.offsetHeight - viewH, 1);
     const y = Math.min(Math.max(-track.getBoundingClientRect().top, 0), total);
     return y / total;
   };
 
+  const frameReady = (img) => img && img.complete && img.naturalWidth;
+
   const nearestFrame = (index) => {
     const i = Math.max(0, Math.min(FILM_FRAME_COUNT - 1, index));
-    if (frames[i] && frames[i].complete && frames[i].naturalWidth) return frames[i];
+    if (frameReady(frames[i])) return frames[i];
     for (let d = 1; d < FILM_FRAME_COUNT; d += 1) {
-      const left = frames[i - d];
-      const right = frames[i + d];
-      if (left && left.complete && left.naturalWidth) return left;
-      if (right && right.complete && right.naturalWidth) return right;
+      if (frameReady(frames[i - d])) return frames[i - d];
+      if (frameReady(frames[i + d])) return frames[i + d];
     }
     return null;
   };
@@ -373,23 +385,32 @@ function initFilm() {
     if (!useFrames || !ctx) return false;
     const img = nearestFrame(index);
     if (!img) return false;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssW = canvas.clientWidth || window.innerWidth;
-    const cssH = canvas.clientHeight || window.innerHeight;
+    const dpr = filmDpr();
+    const cssW = canvas.clientWidth || viewW;
+    const cssH = canvas.clientHeight || viewH;
     const w = Math.max(1, Math.round(cssW * dpr));
     const h = Math.max(1, Math.round(cssH * dpr));
+    const widthChanged = Math.abs(cssW - canvasCssW) > 1;
+    const heightChanged = Math.abs(cssH - canvasCssH) > 80;
     if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+      if (!canvasCssW || widthChanged || heightChanged || !coarse) {
+        canvas.width = w;
+        canvas.height = h;
+        canvasCssW = cssW;
+        canvasCssH = cssH;
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = coarse ? "medium" : "high";
+        }
+      }
     }
     const iw = img.naturalWidth;
     const ih = img.naturalHeight;
-    const scale = Math.max(w / iw, h / ih);
+    const scale = Math.max(canvas.width / iw, canvas.height / ih);
     const dw = iw * scale;
     const dh = ih * scale;
-    const posY = 0.5;
-    const dx = (w - dw) * 0.5;
-    const dy = (h - dh) * posY;
+    const dx = (canvas.width - dw) * 0.5;
+    const dy = (canvas.height - dh) * 0.5;
     ctx.drawImage(img, dx, dy, dw, dh);
     drawnFrame = index;
     if (!framesReady) {
@@ -401,30 +422,85 @@ function initFilm() {
 
   let loadGen = 0;
   const loadFrame = (index, gen) => new Promise((resolve) => {
-    if (frames[index]) { resolve(frames[index]); return; }
+    if (frameReady(frames[index])) { resolve(frames[index]); return; }
+    if (failed.has(index)) { resolve(null); return; }
+    if (pending.has(index)) {
+      const wait = () => {
+        if (frameReady(frames[index]) || failed.has(index) || gen !== loadGen) {
+          resolve(frameReady(frames[index]) ? frames[index] : null);
+          return;
+        }
+        setTimeout(wait, 16);
+      };
+      wait();
+      return;
+    }
+    pending.add(index);
     const img = new Image();
     img.decoding = "async";
-    img.onload = () => resolve(gen === loadGen ? img : null);
-    img.onerror = () => resolve(null);
+    img.onload = () => {
+      pending.delete(index);
+      if (gen !== loadGen) { resolve(null); return; }
+      frames[index] = img;
+      if (img.decode) img.decode().catch(() => {});
+      resolve(img);
+    };
+    img.onerror = () => {
+      pending.delete(index);
+      failed.add(index);
+      resolve(null);
+    };
     img.src = filmFrameSrc(index);
-    frames[index] = img;
   });
+
+  const frameNeeded = (index) => index >= 0 && index < FILM_FRAME_COUNT && !frameReady(frames[index]) && !pending.has(index) && !failed.has(index);
+
+  const nextFrameToLoad = () => {
+    const center = Math.max(0, Math.min(FILM_FRAME_COUNT - 1, Math.round(targetFrame)));
+    if (frameNeeded(center)) return center;
+    for (let d = 1; d < FILM_FRAME_COUNT; d += 1) {
+      const left = center - d;
+      const right = center + d;
+      if (frameNeeded(left)) return left;
+      if (frameNeeded(right)) return right;
+    }
+    return -1;
+  };
+
+  const framesSettled = () => {
+    for (let i = 0; i < FILM_FRAME_COUNT; i += 1) {
+      if (!frameReady(frames[i]) && !failed.has(i)) return false;
+    }
+    return true;
+  };
+
+  const enableVideoFallback = () => {
+    useFrames = false;
+    video.preload = "auto";
+    applyFilmMedia(true);
+  };
 
   const preloadFrames = async () => {
     if (!useFrames) return;
     const gen = ++loadGen;
+    pending.clear();
     const first = await loadFrame(0, gen);
     if (gen !== loadGen) return;
     if (!first) {
-      useFrames = false;
+      enableVideoFallback();
       return;
     }
     drawFrame(0);
-    const queue = [];
-    for (let i = 1; i < FILM_FRAME_COUNT; i += 1) queue.push(i);
-    const workers = Array.from({ length: 8 }, async () => {
-      while (queue.length) {
-        const next = queue.shift();
+    const workers = Array.from({ length: coarse ? 4 : 6 }, async () => {
+      while (gen === loadGen) {
+        const next = nextFrameToLoad();
+        if (next < 0) {
+          if (!framesSettled() && pending.size) {
+            await new Promise((resolve) => setTimeout(resolve, 16));
+            continue;
+          }
+          break;
+        }
         await loadFrame(next, gen);
       }
     });
@@ -439,6 +515,9 @@ function initFilm() {
   };
 
   const paintChapters = (p) => {
+    const key = p.toFixed(3);
+    if (key === lastPaint) return;
+    lastPaint = key;
     chapters.forEach((ch) => {
       const opacity = chapterOpacity(p, Number(ch.dataset.from), Number(ch.dataset.to));
       ch.style.opacity = String(opacity);
@@ -449,24 +528,26 @@ function initFilm() {
     if (bar) bar.style.transform = `scaleX(${p})`;
     if (hint) hint.style.opacity = p < 0.06 ? "1" : "0";
     const stageBox = stage.getBoundingClientRect();
-    const filmPlaying = stageBox.bottom > window.innerHeight * 0.55 && p < 0.995;
+    const filmPlaying = stageBox.bottom > viewH * 0.55 && p < 0.995;
     document.body.classList.toggle("film-playing", filmPlaying);
   };
 
   const tick = () => {
+    const stageBox = stage.getBoundingClientRect();
+    const onScreen = stageBox.bottom > 0 && stageBox.top < viewH;
     const p = filmProgress();
     paintChapters(p);
-    if (useFrames) {
-      targetFrame = p * (FILM_FRAME_COUNT - 1);
-      currentFrame += (targetFrame - currentFrame) * 0.28;
-      if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
-      const show = Math.round(currentFrame);
-      if (show !== drawnFrame || canvas.width !== Math.round((canvas.clientWidth || 1) * Math.min(window.devicePixelRatio || 1, 2))) {
-        drawFrame(show);
+    if (onScreen) {
+      if (useFrames) {
+        targetFrame = p * (FILM_FRAME_COUNT - 1);
+        currentFrame += (targetFrame - currentFrame) * (coarse ? 0.38 : 0.28);
+        if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
+        const show = Math.round(currentFrame);
+        if (show !== drawnFrame) drawFrame(show);
+      } else if (duration) {
+        targetTime = Math.min(Math.max(duration * p, 0), Math.max(duration - 0.04, 0));
+        applySeek();
       }
-    } else if (duration) {
-      targetTime = Math.min(Math.max(duration * p, 0), Math.max(duration - 0.04, 0));
-      applySeek();
     }
     requestAnimationFrame(tick);
   };
@@ -477,15 +558,27 @@ function initFilm() {
 
   video.addEventListener("loadedmetadata", onMeta);
   video.addEventListener("seeked", applySeek);
-  if (video.readyState >= 1) onMeta();
   window.addEventListener("resize", () => {
-    drawnFrame = -1;
+    const nextW = window.innerWidth;
+    const nextH = window.innerHeight;
+    const widthChanged = nextW !== viewW;
+    const heightJump = Math.abs(nextH - viewH) > 80;
+    if (widthChanged || heightJump || !coarse) {
+      viewW = nextW;
+      viewH = nextH;
+      drawnFrame = -1;
+      canvasCssW = 0;
+      canvasCssH = 0;
+    }
     const nextPortrait = filmUsesPortrait();
     if (nextPortrait === portraitMode) return;
     portraitMode = nextPortrait;
-    applyFilmMedia();
+    applyFilmMedia(false);
     frames.fill(null);
+    pending.clear();
+    failed.clear();
     framesReady = false;
+    lastPaint = "";
     stage.classList.remove("frames-ready");
     useFrames = Boolean(canvas && ctx);
     preloadFrames();

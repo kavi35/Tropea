@@ -158,7 +158,7 @@ main { background: var(--ink); }
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center center; pointer-events: none;
 }
-.film-canvas { z-index: 0; opacity: 0; }
+.film-canvas { z-index: 0; opacity: 0; transform: translateZ(0); }
 .film-stage.frames-ready .film-canvas { opacity: 1; }
 .film-stage.frames-ready .film-video { opacity: 0; }
 .film-still { display: none; }
@@ -178,7 +178,6 @@ main { background: var(--ink); }
   position: absolute; left: 0; right: 0; top: 0;
   opacity: 0; transform: translateY(18px);
   pointer-events: none;
-  transition: opacity .18s linear, transform .18s linear;
 }
 .film-chapter.is-on { opacity: 1; transform: none; pointer-events: auto; }
 .film-kicker {
