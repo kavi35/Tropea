@@ -540,7 +540,7 @@ function initFilm() {
     if (onScreen) {
       if (useFrames) {
         targetFrame = p * (FILM_FRAME_COUNT - 1);
-        currentFrame += (targetFrame - currentFrame) * (coarse ? 0.38 : 0.28);
+        currentFrame += (targetFrame - currentFrame) * (coarse ? 0.55 : 0.28);
         if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
         const show = Math.round(currentFrame);
         if (show !== drawnFrame) drawFrame(show);
