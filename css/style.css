@@ -153,13 +153,12 @@ main { background: var(--ink); }
 .film-track { height: 640vh; }
 .film-stage {
   position: sticky; top: 0; height: 100dvh; overflow: hidden; background: #0c0806;
-  transform: translateZ(0);
 }
 .film-video, .film-still, .film-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center center; pointer-events: none;
 }
-.film-canvas { z-index: 0; opacity: 0; transform: translateZ(0); backface-visibility: hidden; }
+.film-canvas { z-index: 0; opacity: 0; transform: translateZ(0); }
 .film-stage.frames-ready .film-canvas { opacity: 1; }
 .film-stage.frames-ready .film-video { opacity: 0; }
 .film-still { display: none; }

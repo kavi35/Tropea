@@ -344,15 +344,10 @@ function initFilm() {
   video.preload = "none";
 
   const frames = new Array(FILM_FRAME_COUNT);
-  const bitmaps = new Array(FILM_FRAME_COUNT);
   const pending = new Set();
-  const decoding = new Set();
   const failed = new Set();
   const ctx = canvas ? canvas.getContext("2d", { alpha: false, desynchronized: true }) : null;
   const filmDpr = () => Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
-  const behindKeep = coarse ? 8 : 12;
-  const aheadKeep = coarse ? 16 : 22;
-  const decodeLimit = coarse ? 3 : 4;
   if (ctx) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = coarse ? "medium" : "high";
@@ -361,17 +356,12 @@ function initFilm() {
   let targetTime = 0;
   let currentFrame = 0;
   let targetFrame = 0;
-  let shownFrame = 0;
   let drawnFrame = -1;
   let framesReady = false;
   let useFrames = Boolean(canvas && ctx);
   let lastPaint = "";
   let canvasCssW = 0;
   let canvasCssH = 0;
-  let scrollDir = 1;
-  let lastTargetFrame = 0;
-  let lastTick = 0;
-  let loadGen = 0;
 
   const filmProgress = () => {
     const total = Math.max(track.offsetHeight - viewH, 1);
@@ -380,66 +370,21 @@ function initFilm() {
   };
 
   const frameReady = (img) => img && img.complete && img.naturalWidth;
-  const bitmapReady = (bmp) => bmp && (bmp.width || bmp.naturalWidth);
-  const clampFrame = (index) => Math.max(0, Math.min(FILM_FRAME_COUNT - 1, index));
 
-  const sourceSize = (src) => ({
-    w: src.width || src.naturalWidth,
-    h: src.height || src.naturalHeight,
-  });
-
-  const closeBitmap = (index) => {
-    const bmp = bitmaps[index];
-    if (bmp && typeof bmp.close === "function") bmp.close();
-    bitmaps[index] = null;
-  };
-
-  const clearBitmaps = () => {
-    for (let i = 0; i < FILM_FRAME_COUNT; i += 1) closeBitmap(i);
-    decoding.clear();
-  };
-
-  const windowBounds = (center) => {
-    const behind = scrollDir < 0 ? aheadKeep : behindKeep;
-    const ahead = scrollDir < 0 ? behindKeep : aheadKeep;
-    return {
-      min: Math.max(0, center - behind),
-      max: Math.min(FILM_FRAME_COUNT - 1, center + ahead),
-    };
-  };
-
-  const recycleBitmaps = (center) => {
-    const { min, max } = windowBounds(center);
-    const keepMin = Math.min(min, Math.max(0, shownFrame - 2));
-    const keepMax = Math.max(max, Math.min(FILM_FRAME_COUNT - 1, shownFrame + 2));
-    for (let i = 0; i < FILM_FRAME_COUNT; i += 1) {
-      if (i < keepMin || i > keepMax) closeBitmap(i);
-    }
-  };
-
-  const drawableAt = (index) => {
-    if (index < 0 || index >= FILM_FRAME_COUNT) return null;
-    if (bitmapReady(bitmaps[index])) return { src: bitmaps[index], index };
-    if (frameReady(frames[index])) return { src: frames[index], index };
-    return null;
-  };
-
-  const nearestDrawable = (index) => {
-    const exact = drawableAt(clampFrame(index));
-    if (exact) return exact;
-    const held = drawableAt(shownFrame);
-    if (held) return held;
-    const i = clampFrame(index);
+  const nearestFrame = (index) => {
+    const i = Math.max(0, Math.min(FILM_FRAME_COUNT - 1, index));
+    if (frameReady(frames[i])) return frames[i];
     for (let d = 1; d < FILM_FRAME_COUNT; d += 1) {
-      const left = drawableAt(i - d);
-      if (left) return left;
-      const right = drawableAt(i + d);
-      if (right) return right;
+      if (frameReady(frames[i - d])) return frames[i - d];
+      if (frameReady(frames[i + d])) return frames[i + d];
     }
     return null;
   };
 
-  const sizeCanvas = () => {
+  const drawFrame = (index) => {
+    if (!useFrames || !ctx) return false;
+    const img = nearestFrame(index);
+    if (!img) return false;
     const dpr = filmDpr();
     const cssW = canvas.clientWidth || viewW;
     const cssH = canvas.clientHeight || viewH;
@@ -453,38 +398,21 @@ function initFilm() {
         canvas.height = h;
         canvasCssW = cssW;
         canvasCssH = cssH;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = coarse ? "medium" : "high";
-        return true;
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = coarse ? "medium" : "high";
+        }
       }
     }
-    return false;
-  };
-
-  const drawFrame = (index) => {
-    if (!useFrames || !ctx) return false;
-    const found = nearestDrawable(index);
-    if (!found) return false;
-    sizeCanvas();
-    const { w: iw, h: ih } = sourceSize(found.src);
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
     const scale = Math.max(canvas.width / iw, canvas.height / ih);
     const dw = iw * scale;
     const dh = ih * scale;
     const dx = (canvas.width - dw) * 0.5;
     const dy = (canvas.height - dh) * 0.5;
-    try {
-      ctx.drawImage(found.src, dx, dy, dw, dh);
-    } catch (e) {
-      if (frameReady(frames[found.index])) {
-        const img = frames[found.index];
-        const scale2 = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-        ctx.drawImage(img, (canvas.width - img.naturalWidth * scale2) * 0.5, (canvas.height - img.naturalHeight * scale2) * 0.5, img.naturalWidth * scale2, img.naturalHeight * scale2);
-      } else {
-        return false;
-      }
-    }
-    drawnFrame = found.index;
-    shownFrame = found.index;
+    ctx.drawImage(img, dx, dy, dw, dh);
+    drawnFrame = index;
     if (!framesReady) {
       framesReady = true;
       stage.classList.add("frames-ready");
@@ -492,6 +420,7 @@ function initFilm() {
     return true;
   };
 
+  let loadGen = 0;
   const loadFrame = (index, gen) => new Promise((resolve) => {
     if (frameReady(frames[index])) { resolve(frames[index]); return; }
     if (failed.has(index)) { resolve(null); return; }
@@ -513,6 +442,7 @@ function initFilm() {
       pending.delete(index);
       if (gen !== loadGen) { resolve(null); return; }
       frames[index] = img;
+      if (img.decode) img.decode().catch(() => {});
       resolve(img);
     };
     img.onerror = () => {
@@ -523,115 +453,25 @@ function initFilm() {
     img.src = filmFrameSrc(index);
   });
 
-  const makeBitmap = async (img) => {
-    if (!img) return null;
-    if (typeof createImageBitmap !== "function") return img;
-    try {
-      const canvasW = canvas.width || img.naturalWidth;
-      const canvasH = canvas.height || img.naturalHeight;
-      const scale = Math.min(1, Math.max(canvasW / img.naturalWidth, canvasH / img.naturalHeight));
-      if (scale < 0.999) {
-        return await createImageBitmap(img, {
-          resizeWidth: Math.max(1, Math.round(img.naturalWidth * scale)),
-          resizeHeight: Math.max(1, Math.round(img.naturalHeight * scale)),
-          resizeQuality: coarse ? "medium" : "high",
-        });
-      }
-      return await createImageBitmap(img);
-    } catch (e) {
-      return img;
-    }
-  };
+  const frameNeeded = (index) => index >= 0 && index < FILM_FRAME_COUNT && !frameReady(frames[index]) && !pending.has(index) && !failed.has(index);
 
-  const decodeFrame = async (index, gen) => {
-    if (bitmapReady(bitmaps[index]) || decoding.has(index) || failed.has(index)) return bitmaps[index] || null;
-    decoding.add(index);
-    const img = await loadFrame(index, gen);
-    if (gen !== loadGen || !img) {
-      decoding.delete(index);
-      return null;
-    }
-    const bmp = await makeBitmap(img);
-    decoding.delete(index);
-    if (gen !== loadGen) {
-      if (bmp && typeof bmp.close === "function" && bmp !== img) bmp.close();
-      return null;
-    }
-    const center = clampFrame(Math.round(targetFrame));
-    const { min, max } = windowBounds(center);
-    if (index < min || index > max) {
-      if (bmp && typeof bmp.close === "function" && bmp !== img) bmp.close();
-      return null;
-    }
-    bitmaps[index] = bmp;
-    return bmp;
-  };
-
-  const nextWindowIndex = (center) => {
-    if (!bitmapReady(bitmaps[center]) && !decoding.has(center) && !failed.has(center)) return center;
-    const ahead = scrollDir < 0 ? behindKeep : aheadKeep;
-    const behind = scrollDir < 0 ? aheadKeep : behindKeep;
-    for (let d = 1; d <= Math.max(ahead, behind); d += 1) {
-      const forward = center + scrollDir * d;
-      const back = center - scrollDir * d;
-      if (d <= ahead && forward >= 0 && forward < FILM_FRAME_COUNT && !bitmapReady(bitmaps[forward]) && !decoding.has(forward) && !failed.has(forward)) return forward;
-      if (d <= behind && back >= 0 && back < FILM_FRAME_COUNT && !bitmapReady(bitmaps[back]) && !decoding.has(back) && !failed.has(back)) return back;
-    }
-    return -1;
-  };
-
-  const nextBackgroundIndex = () => {
-    const center = clampFrame(Math.round(targetFrame));
-    for (let d = 0; d < FILM_FRAME_COUNT; d += 1) {
+  const nextFrameToLoad = () => {
+    const center = Math.max(0, Math.min(FILM_FRAME_COUNT - 1, Math.round(targetFrame)));
+    if (frameNeeded(center)) return center;
+    for (let d = 1; d < FILM_FRAME_COUNT; d += 1) {
       const left = center - d;
       const right = center + d;
-      if (left >= 0 && !frameReady(frames[left]) && !pending.has(left) && !failed.has(left)) return left;
-      if (right < FILM_FRAME_COUNT && !frameReady(frames[right]) && !pending.has(right) && !failed.has(right)) return right;
+      if (frameNeeded(left)) return left;
+      if (frameNeeded(right)) return right;
     }
     return -1;
   };
 
-  const maintainWindow = () => {
-    if (!useFrames) return;
-    const gen = loadGen;
-    const center = clampFrame(Math.round(targetFrame));
-    recycleBitmaps(center);
-    while (decoding.size < decodeLimit) {
-      const next = nextWindowIndex(center);
-      if (next < 0) break;
-      decodeFrame(next, gen);
+  const framesSettled = () => {
+    for (let i = 0; i < FILM_FRAME_COUNT; i += 1) {
+      if (!frameReady(frames[i]) && !failed.has(i)) return false;
     }
-    if (pending.size < (coarse ? 3 : 5)) {
-      const bg = nextBackgroundIndex();
-      if (bg >= 0) loadFrame(bg, gen);
-      const bg2 = nextBackgroundIndex();
-      if (bg2 >= 0) loadFrame(bg2, gen);
-    }
-  };
-
-  const startLoaders = (gen) => {
-    const workers = Array.from({ length: coarse ? 3 : 4 }, async () => {
-      while (gen === loadGen) {
-        const center = clampFrame(Math.round(targetFrame));
-        recycleBitmaps(center);
-        const next = nextWindowIndex(center);
-        if (next >= 0) {
-          await decodeFrame(next, gen);
-          continue;
-        }
-        const bg = nextBackgroundIndex();
-        if (bg >= 0) {
-          await loadFrame(bg, gen);
-          continue;
-        }
-        if (pending.size || decoding.size) {
-          await new Promise((resolve) => setTimeout(resolve, 24));
-          continue;
-        }
-        break;
-      }
-    });
-    return Promise.all(workers);
+    return true;
   };
 
   const enableVideoFallback = () => {
@@ -644,16 +484,27 @@ function initFilm() {
     if (!useFrames) return;
     const gen = ++loadGen;
     pending.clear();
-    decoding.clear();
-    const first = await decodeFrame(0, gen);
+    const first = await loadFrame(0, gen);
     if (gen !== loadGen) return;
     if (!first) {
       enableVideoFallback();
       return;
     }
     drawFrame(0);
-    maintainWindow();
-    startLoaders(gen);
+    const workers = Array.from({ length: coarse ? 4 : 6 }, async () => {
+      while (gen === loadGen) {
+        const next = nextFrameToLoad();
+        if (next < 0) {
+          if (!framesSettled() && pending.size) {
+            await new Promise((resolve) => setTimeout(resolve, 16));
+            continue;
+          }
+          break;
+        }
+        await loadFrame(next, gen);
+      }
+    });
+    await Promise.all(workers);
   };
 
   const applySeek = () => {
@@ -681,53 +532,23 @@ function initFilm() {
     document.body.classList.toggle("film-playing", filmPlaying);
   };
 
-  const catchUpFrame = (desired) => {
-    const target = clampFrame(desired);
-    if (drawableAt(target)) return target;
-    if (drawableAt(shownFrame)) {
-      const step = target === shownFrame ? 0 : (target > shownFrame ? 1 : -1);
-      let next = shownFrame;
-      while (step && next !== target) {
-        const candidate = next + step;
-        if (!drawableAt(candidate)) break;
-        next = candidate;
+  const tick = () => {
+    const stageBox = stage.getBoundingClientRect();
+    const onScreen = stageBox.bottom > 0 && stageBox.top < viewH;
+    const p = filmProgress();
+    paintChapters(p);
+    if (onScreen) {
+      if (useFrames) {
+        targetFrame = p * (FILM_FRAME_COUNT - 1);
+        currentFrame += (targetFrame - currentFrame) * (coarse ? 0.38 : 0.28);
+        if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
+        const show = Math.round(currentFrame);
+        if (show !== drawnFrame) drawFrame(show);
+      } else if (duration) {
+        targetTime = Math.min(Math.max(duration * p, 0), Math.max(duration - 0.04, 0));
+        applySeek();
       }
-      return next;
     }
-    const nearest = nearestDrawable(target);
-    return nearest ? nearest.index : shownFrame;
-  };
-
-  const tick = (ts) => {
-    try {
-      const dt = lastTick ? Math.min(0.25, Math.max(0.001, (ts - lastTick) / 1000)) : 0.016;
-      lastTick = ts;
-      const stageBox = stage.getBoundingClientRect();
-      const onScreen = stageBox.bottom > 0 && stageBox.top < viewH;
-      const p = filmProgress();
-      paintChapters(p);
-      if (onScreen) {
-        if (useFrames) {
-          targetFrame = p * (FILM_FRAME_COUNT - 1);
-          if (targetFrame !== lastTargetFrame) {
-            scrollDir = targetFrame >= lastTargetFrame ? 1 : -1;
-            lastTargetFrame = targetFrame;
-          }
-          const tau = coarse ? 0.055 : 0.07;
-          const alpha = 1 - Math.exp(-dt / tau);
-          currentFrame += (targetFrame - currentFrame) * alpha;
-          if (Math.abs(targetFrame - currentFrame) < 0.02) currentFrame = targetFrame;
-          maintainWindow();
-          const show = catchUpFrame(Math.round(currentFrame));
-          if (show !== drawnFrame) drawFrame(show);
-        } else if (duration) {
-          targetTime = Math.min(Math.max(duration * p, 0), Math.max(duration - 0.04, 0));
-          applySeek();
-        }
-      } else if (useFrames) {
-        recycleBitmaps(clampFrame(Math.round(targetFrame)));
-      }
-    } catch (e) { /* keep the film loop alive */ }
     requestAnimationFrame(tick);
   };
 
@@ -748,7 +569,6 @@ function initFilm() {
       drawnFrame = -1;
       canvasCssW = 0;
       canvasCssH = 0;
-      clearBitmaps();
     }
     const nextPortrait = filmUsesPortrait();
     if (nextPortrait === portraitMode) return;
@@ -757,17 +577,12 @@ function initFilm() {
     frames.fill(null);
     pending.clear();
     failed.clear();
-    clearBitmaps();
     framesReady = false;
     lastPaint = "";
-    shownFrame = 0;
-    currentFrame = 0;
-    targetFrame = 0;
     stage.classList.remove("frames-ready");
     useFrames = Boolean(canvas && ctx);
     preloadFrames();
   });
-  window.addEventListener("scroll", () => paintChapters(filmProgress()), { passive: true });
   preloadFrames();
   requestAnimationFrame(tick);
 }
